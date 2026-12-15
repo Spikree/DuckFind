@@ -6,6 +6,7 @@ import FormField from '@/components/FormField'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/context/auth'
 import { fieldForMessage, focusField, safeNext } from '@/lib/forms'
+import { focusLabels } from '@/lib/opportunities'
 import { usePageTitle } from '@/lib/usePageTitle'
 
 // Which field each backend message belongs to ("Username" is checked before "Name")
@@ -29,6 +30,11 @@ export default function Register() {
   async function submit(event) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
+    if (!form.get('searchFocus')) {
+      setError({ message: 'Choose a search focus to personalise your results.', field: 'searchFocus' })
+      focusField('register-computing')
+      return
+    }
     setSubmitting(true)
     setError(null)
     try {
@@ -37,6 +43,7 @@ export default function Register() {
         username: form.get('username').trim(),
         email: form.get('email').trim(),
         password: form.get('password'),
+        searchFocus: form.get('searchFocus'),
       })
       // New accounts go to their profile first, to add skills for matching
       const next = params.get('next')
@@ -55,7 +62,7 @@ export default function Register() {
   return (
     <AuthCard
       title="Create your account"
-      intro="Save your skills and get jobs matched to you."
+      intro="Choose your fields and keep track of jobs and PhDs."
       footer={
         <>
           Already have an account?{' '}
@@ -105,6 +112,16 @@ export default function Register() {
           required
           error={fieldError('password')}
         />
+        <fieldset className="grid gap-2">
+          <legend className="mb-2 font-bold">Search focus</legend>
+          {['computing', 'life', 'both'].map((field) => (
+            <label key={field} className="flex cursor-pointer items-center gap-3 rounded-md border-2 border-ink p-3 font-bold has-checked:bg-duck has-checked:text-duck-ink">
+              <input type="radio" id={'register-' + field} name="searchFocus" value={field} required />
+              {focusLabels[field]}
+            </label>
+          ))}
+          {fieldError('searchFocus') && <p role="alert" className="font-bold text-stamp">{fieldError('searchFocus')}</p>}
+        </fieldset>
         <Button type="submit" size="lg" disabled={submitting}>
           {submitting ? 'Creating account…' : 'Create account'}
         </Button>

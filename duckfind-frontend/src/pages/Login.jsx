@@ -18,7 +18,7 @@ export default function Login() {
   return (
     <AuthCard
       title="Log in"
-      intro="Welcome back. Log in to find internships that fit you."
+      intro="Welcome back. Log in to view your shortlist and applications."
       footer={
         <>
           New to DuckFind?{' '}

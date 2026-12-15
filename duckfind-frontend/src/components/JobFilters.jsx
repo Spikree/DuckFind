@@ -1,3 +1,4 @@
+import { focusLabels, sponsorshipLabels } from '@/lib/opportunities'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -23,7 +24,8 @@ const POSTED = [
 
 const byLabel = (a, b) => a[1].localeCompare(b[1])
 
-function ToggleFilter({ id, label, hint, checked, onChange }) {
+// The filter controls are shared with the Scholarships page (ScholarshipFilters.jsx)
+export function ToggleFilter({ id, label, hint, checked, onChange }) {
   return (
     <div className="flex items-start justify-between gap-4">
       <div>
@@ -46,7 +48,7 @@ function ToggleFilter({ id, label, hint, checked, onChange }) {
   )
 }
 
-function CheckboxFilter({ legend, name, options, selected, onChange }) {
+export function CheckboxFilter({ legend, name, options, selected, onChange }) {
   function toggle(value, on) {
     onChange(on ? [...selected, value] : selected.filter((item) => item !== value))
   }
@@ -70,14 +72,14 @@ function CheckboxFilter({ legend, name, options, selected, onChange }) {
   )
 }
 
-function SelectFilter({ id, label, anyLabel, value, options, onChange }) {
+export function SelectFilter({ id, label, hint, anyLabel, value, options, onChange }) {
   return (
     <div className="grid gap-2">
       <Label htmlFor={id} className="font-bold">
         {label}
       </Label>
       <Select value={value || ANY} onValueChange={(next) => onChange(next === ANY ? '' : next)}>
-        <SelectTrigger id={id} className="w-full">
+        <SelectTrigger id={id} className="w-full" aria-describedby={hint ? id + '-hint' : undefined}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper" className="max-h-72">
@@ -89,6 +91,11 @@ function SelectFilter({ id, label, anyLabel, value, options, onChange }) {
           ))}
         </SelectContent>
       </Select>
+      {hint && (
+        <p id={id + '-hint'} className="text-sm text-muted-foreground">
+          {hint}
+        </p>
+      )}
     </div>
   )
 }
@@ -100,28 +107,59 @@ export default function JobFilters({ idPrefix = 'filter', options, values, onCha
   const departments = (options?.departments || []).map((d) => [d.value, d.value]).sort(byLabel)
   const companies = (options?.companies || []).map((c) => [c.value, c.name]).sort(byLabel)
 
-  function chooseCountry(country) {
-    // A country other than the UK can't be combined with "UK jobs only"
-    if (country && country !== 'United Kingdom') onChange({ country, uk: false })
-    else onChange({ country })
-  }
-
   return (
     <div className="grid gap-7">
-      <ToggleFilter
-        id={idPrefix + '-sponsors'}
-        label="Visa sponsors only"
-        hint="Companies on the UK register of licensed sponsors"
-        checked={values.sponsors}
-        onChange={(on) => onChange({ sponsors: on })}
+      <SelectFilter
+        id={idPrefix + '-field'}
+        label="Field"
+        anyLabel="All fields"
+        value={values.field === 'any' ? '' : values.field}
+        options={Object.entries(focusLabels)}
+        onChange={(field) => onChange({ field: field || 'any', topic: '', sort: '', company: '', department: '', country: '' })}
       />
+      {values.field !== 'computing' && Boolean(options?.topics?.length) && (
+        <SelectFilter
+          id={idPrefix + '-topic'}
+          label="Life sciences topic"
+          anyLabel="All topics"
+          value={values.topic}
+          options={options.topics.map(({ value, count }) => [value, value + ' (' + count + ')'])}
+          onChange={(topic) => onChange({ topic })}
+        />
+      )}
       <ToggleFilter
-        id={idPrefix + '-uk'}
-        label="UK jobs only"
-        checked={values.uk}
-        onChange={(on) => onChange(on ? { uk: true, country: '' } : { uk: false })}
+        id={idPrefix + '-region'}
+        label="UK and EU only"
+        checked={values.region === 'uk-eu'}
+        onChange={(enabled) => onChange({ region: enabled ? 'uk-eu' : 'world', country: '', company: '' })}
       />
-
+      {values.kind === 'job' && (
+        <>
+          <ToggleFilter
+            id={idPrefix + '-early'}
+            label="Early career"
+            hint="Includes assistant, technician, graduate and junior roles."
+            checked={values.early}
+            onChange={(early) => onChange({ early, seniority: [], country: '', topic: '', company: '', department: '' })}
+          />
+          <SelectFilter
+            id={idPrefix + '-sponsorship'}
+            label="Role sponsorship"
+            anyLabel="Any status"
+            value={values.sponsorship}
+            options={Object.entries(sponsorshipLabels)}
+            onChange={(sponsorship) => onChange({ sponsorship })}
+          />
+          <ToggleFilter
+            id={idPrefix + '-sponsors'}
+            label="UK register match"
+            hint="UK employers matched by name. Check each role separately."
+            checked={values.sponsors}
+            onChange={(on) => onChange(on ? { sponsors: true, country: '' } : { sponsors: false })}
+          />
+        </>
+      )}
+      {values.kind === 'job' && (
       <CheckboxFilter
         legend="Experience level"
         name={idPrefix + '-seniority'}
@@ -129,6 +167,7 @@ export default function JobFilters({ idPrefix = 'filter', options, values, onCha
         selected={values.seniority}
         onChange={(seniority) => onChange({ seniority })}
       />
+      )}
       <CheckboxFilter
         legend="Workplace"
         name={idPrefix + '-workplace'}
@@ -151,12 +190,12 @@ export default function JobFilters({ idPrefix = 'filter', options, values, onCha
         anyLabel="Any country"
         value={values.country}
         options={countries}
-        onChange={chooseCountry}
+        onChange={(country) => onChange(country && country !== 'United Kingdom' ? { country, sponsors: false } : { country })}
       />
       <SelectFilter
         id={idPrefix + '-company'}
-        label="Company"
-        anyLabel="Any company"
+        label="Organisation"
+        anyLabel="Any organisation"
         value={values.company}
         options={companies}
         onChange={(company) => onChange({ company })}

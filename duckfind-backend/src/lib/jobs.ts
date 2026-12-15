@@ -8,7 +8,7 @@ import { db } from "./db.js";
 export const COMPANY_FIELDS = "name boardToken boardUrl sponsorsVisa";
 
 // Big or internal fields left out of job lists
-export const LIST_EXCLUDED_FIELDS = "-descriptionHtml -descriptionText -lastSeenAt -__v";
+export const LIST_EXCLUDED_FIELDS = "-descriptionHash -descriptionHtml -descriptionText -lastSeenAt -__v";
 
 // populate() puts the company document in companyId; expose it as `company` instead
 export function withCompany(job: object) {
@@ -17,7 +17,7 @@ export function withCompany(job: object) {
 }
 
 // Current details for jobs by their MongoDB ids, e.g. for a user's saved jobs.
-// Jobs that have been taken down are simply missing from the map.
+// Archived records stay linked to the account that saved or applied to them.
 export async function findJobsByIds(ids: string[]) {
   const validIds = ids.filter((id) => isValidObjectId(id));
   const found = new Map<string, ReturnType<typeof withCompany>>();

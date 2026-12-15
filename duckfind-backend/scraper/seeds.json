@@ -1,4 +1,5 @@
 [
+  { "token": "adicettherapeuticsinc", "useGreenhouseForm": true },
   { "token": "affirm" },
   { "token": "airbnb" },
   { "token": "anthropic" },
@@ -8,7 +9,7 @@
   { "token": "ebury", "sponsorAliases": ["Ebury Partners UK Ltd"] },
   { "token": "elastic", "sponsorAliases": ["Elasticsearch Limited"] },
   { "token": "figma" },
-  { "token": "form3", "name": "Form3", "sponsorAliases": ["Form3 Technology Limited"] },
+  { "token": "form3", "name": "Form3", "useGreenhouseForm": true, "sponsorAliases": ["Form3 Technology Limited"] },
   { "token": "gitlab" },
   { "token": "gocardless" },
   { "token": "imc" },
@@ -24,6 +25,5 @@
   { "token": "stripe", "sponsorAliases": ["Stripe Payments UK Ltd"] },
   { "token": "sumup", "sponsorAliases": ["SumUp Payments Limited"] },
   { "token": "tide", "name": "Tide", "sponsorAliases": ["Tide Platform Ltd"] },
-  { "token": "truelayer" },
   { "token": "twilio" }
 ]

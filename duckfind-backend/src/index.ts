@@ -1,3 +1,4 @@
+import { startCollector } from "./lib/collector.js";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
@@ -28,5 +29,6 @@ connectMongo().catch((err: unknown) => {
 });
 
 app.listen(env.PORT, () => {
+  startCollector();
   console.log(`Api listening on http://localhost:${env.PORT}`);
 });

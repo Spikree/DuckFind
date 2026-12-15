@@ -16,6 +16,7 @@ export function MyJobsProvider({ children }) {
   const navigate = useNavigate()
   const location = useLocation()
   const [state, setState] = useState(EMPTY)
+  const [visibility, setVisibility] = useState({ pending: 0, revision: 0 })
   const userId = user?.id
 
   useEffect(() => {
@@ -96,9 +97,20 @@ export function MyJobsProvider({ children }) {
     }
   }
 
+  // A change to the hidden list shifts every subsequent page. Refresh after the
+  // server has applied all pending changes, including Undo and failed requests.
+  async function changeVisibility(apply, undo, request) {
+    setVisibility(({ pending, revision }) => ({ pending: pending + 1, revision }))
+    try {
+      return await change(apply, undo, request)
+    } finally {
+      setVisibility(({ pending, revision }) => ({ pending: pending - 1, revision: revision + 1 }))
+    }
+  }
+
   async function hide(job) {
     if (needsLogin('hide jobs')) return
-    const ok = await change(
+    const ok = await changeVisibility(
       (s) => s.hidden.add(job.id),
       (s) => s.hidden.delete(job.id),
       () => api('/profile/hidden-jobs', { method: 'POST', body: { jobId: job.id } }),
@@ -112,7 +124,7 @@ export function MyJobsProvider({ children }) {
   }
 
   async function unhide(job) {
-    const ok = await change(
+    const ok = await changeVisibility(
       (s) => s.hidden.delete(job.id),
       (s) => s.hidden.add(job.id),
       () => api('/profile/hidden-jobs/' + job.id, { method: 'DELETE' }),
@@ -156,6 +168,8 @@ export function MyJobsProvider({ children }) {
 
   const value = {
     loggedIn: Boolean(userId),
+    updatingVisibility: visibility.pending > 0,
+    visibilityKey: String(userId) + ':' + visibility.revision,
     isSaved: (id) => current.saved.has(id),
     isHidden: (id) => current.hidden.has(id),
     applicationStatus: (id) => current.applications.get(id) || null,

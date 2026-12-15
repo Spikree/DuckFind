@@ -55,8 +55,13 @@ class SponsorRegister:
     def download(cls, session: requests.Session) -> "SponsorRegister":
         content = session.get(REGISTER_CONTENT_API, timeout=REQUEST_TIMEOUT_SECONDS)
         content.raise_for_status()
-        attachments = content.json().get("details", {}).get("attachments", [])
-        csv_url = next((a["url"] for a in attachments if a.get("url", "").endswith(".csv")), None)
+        payload = content.json()
+        details = payload.get("details") if isinstance(payload, dict) else None
+        attachments = details.get("attachments") if isinstance(details, dict) else None
+        if not isinstance(attachments, list):
+            raise ValueError("Missing sponsor register attachments")
+        urls = (a.get("url") for a in attachments if isinstance(a, dict))
+        csv_url = next((url for url in urls if isinstance(url, str) and url.endswith(".csv")), None)
         if not csv_url:
             raise RuntimeError("No CSV attachment found on the sponsor register page")
 
@@ -67,7 +72,10 @@ class SponsorRegister:
         reader = csv.DictReader(io.StringIO(text))
         # Header cells can carry stray spaces
         reader.fieldnames = [name.strip() for name in reader.fieldnames or []]
-        return cls(reader)
+        register = cls(reader)
+        if not register:
+            raise ValueError("Empty or unrecognised sponsor register")
+        return register
 
     def match(self, names: Iterable[str]) -> Optional[Tuple[str, List[str]]]:
         """First name (company name or alias) found in the register -> (register name, routes)."""

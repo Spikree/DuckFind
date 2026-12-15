@@ -9,6 +9,8 @@ Base URL: `{{host}}/api` (e.g. `http://localhost:3000/api`)
 
 ### POST `/auth/register`
 
+The optional `searchFocus` field accepts `computing`, `life` or `both` (default).
+
 ```json
 { "name": "Ducky", "username": "ducky", "email": "ducky@gmail.com", "password": "Ducky123123" }
 ```
@@ -144,7 +146,7 @@ Any of the fields above, e.g. `{ "status": "graduated", "graduationDate": "2026-
       "companyName": "Monzo",
       "jobUrl": "https://...",
       "savedAt": "...",
-      "job": { "...same as /jobs list, or null if taken down": "" }
+      "job": { "...same as /jobs list, or null if the record no longer exists": "" }
     }
   ]
 }
@@ -230,7 +232,7 @@ Body: `form-data`, key `resume` (type File), a PDF up to 5 MB. Replaces any earl
 
 `200` `{ "status": 200, "message": "CV removed" }`
 
-Jobs that fit the CV: `GET /jobs?keywords=<resume keywords joined by spaces>&sort=relevance` (the keywords are also on the user as `resumeKeywords`).
+Use `GET /jobs/matches?from=cv` for CV matches. The extracted keywords are also on the user as `resumeKeywords`.
 
 ---
 
@@ -242,11 +244,45 @@ Jobs that fit the CV: `GET /jobs?keywords=<resume keywords joined by spaces>&sor
 
 ---
 
-## Jobs
+### PATCH `/profile/search-focus` 🔒
+
+Send `{ "searchFocus": "life" }`. Values are `life`, `computing` or `both` (default).
+Only the signed-in account changes. The response contains the saved `searchFocus`.
+
+## Jobs and PhDs
 
 ### GET `/jobs`
 
+Use `kind=job` (default), `kind=phd` or `kind=all`. The same job IDs and tracker endpoints
+support doctoral opportunities. The list, filters and matches routes accept `region=uk-eu`,
+`field=computing|life|both|any` and `sponsorship=offered|conditional|unavailable|conflicting|unknown`.
+Omitting the field uses the signed-in account’s saved focus. Anonymous searches include all
+fields by default. An explicit `field=any` also includes unclassified opportunities.
+
+Jobs and filter counts accept `view=open` (default) and `view=archive`. Archive includes past
+deadlines and withdrawn records (`stale=true`). A vacancy stays open through the UTC closing
+day unless withdrawn earlier. Duplicate records are excluded from both views. Shortlists
+show open opportunities. Tracked jobs retain their detail links after closing.
+
+The shortlist uses `sort=shortlist` on
+the list route. Use `topic` with a value from `filters.topics` to narrow life sciences results.
+Use `early=true` for PhDs, internships, junior roles and early-career titles such as research assistants.
+The life sciences shortlist prioritises early-career and doctoral matches in cancer research,
+immunology and microbiology. Senior posts and roles requiring a doctorate rank lower.
+
+`sponsorsVisa` and the legacy `sponsors` query describe the employer register match.
+`sponsorship` describes role wording. `evidence` contains original excerpts. A missing
+statement does not establish the applicant's eligibility.
+
 When logged in, jobs you marked "Not interested" are left out.
+
+Search, matches and filter counts exclude jobs after their closing day in UTC. Jobs without
+a known deadline remain visible while the employer lists them. You can still open saved
+details after the deadline while the source listing exists.
+
+Job and scholarship keyword searches require every meaningful term. Double quotes keep a phrase
+together. Relevance sorting favours phrases in titles or names, then descriptions. Use URL
+encoding for symbols, e.g. `keywords=C%2B%2B` for C++ and `keywords=C%23` for C#.
 
 All query params optional:
 
@@ -316,9 +352,9 @@ e.g. `/jobs?sponsors=true&uk=true&seniority=intern,graduate`
 Jobs ranked by how well they fit you, best first. Each job gets a `match` score out of 100 from:
 the share of the skills it asks for that you have, how many of your skills it uses, your skills or
 CV words in its title, whether its level fits your education (students: intern/graduate; senior
-and lead roles are pushed down), and how often it mentions you. The top 300 text matches are
-scored; jobs sharing no skill and nothing in the title are left out. "Not interested" jobs are
-left out too.
+and lead roles are pushed down), and how often it mentions you. All text candidates are scored
+before pagination. When your profile includes skills, matches must share a skill or a CV term in
+the title. Jobs marked "Not interested" are excluded.
 
 | Param       | Example                                   |
 | ----------- | ----------------------------------------- |
@@ -363,13 +399,116 @@ left out too.
 `400` `{ "status": 400, "message": "Invalid job id" }`
 `404` `{ "status": 404, "message": "Job not found" }`
 
-### GET `/greenhouse/jobs`
-
-Live jobs for `GREENHOUSE_BOARD_TOKEN` in `.env`
-
-`200` `{ "status": 200, "jobs": [ ...raw Greenhouse jobs ] }`
+The backend schedules collection on the laptop. HTTP requests read the stored catalogue and cannot start a scrape.
 
 ---
+
+## Scholarships
+
+From `data/scholarships.json`, loaded into MongoDB by `npm run seed:scholarships`.
+
+### GET `/scholarships`
+
+Study-level terms such as `PhD`, `Ph.D.`, `doctoral`, `master’s` and `bachelor’s` narrow the selected
+levels. For example, `keywords=microbiology%20PhD` requires PhD eligibility and a microbiology
+mention. A region includes its member countries. A country includes awards offered throughout its
+region. Both include worldwide awards.
+
+All query params optional:
+
+| Param      | Example                                                                     |
+| ---------- | --------------------------------------------------------------------------- |
+| `keywords` | `women stem` (name, provider, tags, subjects, countries, eligibility, ...)  |
+| `level`    | `bachelors,masters,phd`                                                     |
+| `country`  | `united kingdom` / `europe` (one; also returns ones you can use `Anywhere`) |
+| `subject`  | `Computer Science` (one; also returns ones open to any subject)             |
+| `funding`  | `full` / `partial`                                                          |
+| `uk`       | `true` (UK citizens can apply) / `false`                                    |
+| `sort`     | `name` / `relevance` (default `relevance` with keywords, otherwise `name`)  |
+| `page`     | `1`                                                                         |
+| `limit`    | `20` (max 100)                                                              |
+
+Subjects: `Agriculture & Environment`, `Arts & Humanities`, `Business & Economics`,
+`Computer Science`, `Education`, `Engineering`, `Law`, `Mathematics`, `Medicine & Health`,
+`Natural Sciences`, `Public Policy & Development`, `Social Sciences`
+
+e.g. `/scholarships?level=masters,phd&country=united%20kingdom&uk=true`
+
+`200`
+
+```json
+{
+  "status": 200,
+  "message": "Scholarships fetched",
+  "scholarships": [
+    {
+      "_id": "6aeb...",
+      "slug": "chevening-scholarships",
+      "name": "Chevening Scholarships",
+      "provider": "UK Foreign, Commonwealth & Development Office",
+      "levels": ["masters"],
+      "studyIn": ["United Kingdom"],
+      "subjects": [],
+      "anySubject": false,
+      "ukNationals": false,
+      "funding": "full",
+      "amount": "University tuition, a monthly living allowance, ...",
+      "eligibility": "Citizens of Chevening-eligible countries ...",
+      "deadline": "Opens in early August and closes in early October (...)",
+      "description": "The UK government's global scholarship for future leaders ...",
+      "url": "https://www.chevening.org/scholarships/",
+      "tags": ["leadership", "government", "international students", "one-year masters"],
+      "updatedAt": "..."
+    }
+  ],
+  "page": 1,
+  "limit": 20,
+  "total": 17,
+  "totalPages": 1
+}
+```
+
+Only `anySubject: true` confirms eligibility across all subjects. With an empty subject list and
+no such flag, check the award conditions. `deadline` is text because dates change each year.
+
+`400` `{ "status": 400, "message": "level must be one of: bachelors, masters, phd" }`
+`400` `{ "status": 400, "message": "sort=relevance needs keywords" }`
+
+### GET `/scholarships/filters`
+
+`200`
+
+```json
+{
+  "status": 200,
+  "message": "Filters fetched",
+  "filters": {
+    "total": 99,
+    "levels": [{ "value": "masters", "count": 67 }],
+    "countries": [{ "value": "United Kingdom", "count": 55 }],
+    "subjects": [{ "value": "Engineering", "count": 18 }],
+    "funding": [{ "value": "full", "count": 63 }],
+    "ukNationals": 63,
+    "sorts": ["name", "relevance"]
+  }
+}
+```
+
+---
+
+## Collection 🔒
+
+### GET `/collection`
+
+Returns `collection`: `running`, `manual`, `startedAt`, `lastFinishedAt` (last completed run
+of any kind), `lastManual`, `added` (listings created since the current or latest manual
+run began), `sources` and `failed` (source names whose last attempt failed).
+
+### POST `/collection`
+
+Starts a full refresh of every source on the host machine. Returns 202 when started, or
+200 when a run is already going. Returns 503 when `COLLECTION_ENABLED=false`. Limited to
+five requests per minute.
 
 ## Common errors
 

@@ -37,15 +37,36 @@ export const SKILLS = [
   "Data Science",
   "UI/UX Design",
   "Figma",
+  "Data Analysis",
+  "Power BI",
+  "Tableau",
+  "Excel",
+  "Data Engineering",
+  "Bioinformatics",
+  "Microbiology",
+  "Oncology",
+  "Cancer Biology",
+  "Genomics",
+  "Clinical Research",
+  "Immunology",
+  "Molecular Biology",
+  "Biostatistics",
+  "Clinical Trials",
+  "Flow Cytometry",
+  "Microscopy",
+  "Precision Oncology",
+  "Translational Research",
+  "Drug Development",
+  "Science Communication",
+  "Biotechnology",
 ] as const;
 
-const skillsByLowercase = new Map<string, string>(
+const skillsByLowercase = new Map<string, (typeof SKILLS)[number]>(
   SKILLS.map((skill) => [skill.toLowerCase(), skill]),
 );
 
 // Case-insensitive lookup; returns the canonical spelling, or undefined if it isn't in the list
-export const findSkill = (input: string): string | undefined =>
-  skillsByLowercase.get(input.trim().toLowerCase());
+export const findSkill = (input: string) => skillsByLowercase.get(input.trim().toLowerCase());
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -57,17 +78,19 @@ const plainPattern = (skill: string) =>
 // ("Spring 2027 Intern"). These only count when capitalised mid-sentence ("We use Go and Rust"),
 // on their own in a list ("• Go"), or written in a way that can only mean the technology.
 function capitalisedWord(word: string, notBefore = "") {
-  const midSentence = new RegExp(`(?<!(?:^|[.!?:•*])\\s*)\\b${word}\\b(?![-'’]${notBefore})`, "m");
+  // Keep these patterns usable in both JavaScript and MongoDB's regex engine.
+  const midSentence = new RegExp(`(?:[^.!?:•*\\s][ \\t]+|[(,/])\\b${word}\\b(?![-'’]${notBefore})`);
   const listed = new RegExp(`(?:^|[•*])\\s*${word}\\s*(?:[,/(]|$)`, "m");
-  return [midSentence, listed];
+  const role = new RegExp(`^\\s*${word}\\s+(?:Developer|Engineer|Programmer)\\b`, "im");
+  return [midSentence, listed, role];
 }
 
 const TRICKY_SKILLS: Partial<Record<(typeof SKILLS)[number], RegExp[]>> = {
   // Not "Series C", "Grade C", "C-suite", "C++" or "C#"
   C: [
-    /(?<![A-Za-z0-9+#.-]|Series |Class |Grade |Level |Tier |Type |Plan |Part |Section |Vitamin )C(?![A-Za-z0-9+#-]|\.\w)/,
+    /(?<![\p{L}\p{N}+#.-]|Series |Class |Grade |Level |Tier |Type |Plan |Part |Section |Vitamin )C(?![\p{L}\p{N}+#-]|\.\w)/u,
   ],
-  Go: [/\bgolang\b/i, ...capitalisedWord("Go")],
+  Go: [/\bgolang\b/i, ...capitalisedWord("Go", "|\\s+[Tt]o\\s+[Mm]arket")],
   Rust: capitalisedWord("Rust"),
   Swift: [/\bswiftui\b/i, ...capitalisedWord("Swift")],
   Express: [/\bexpress\.?js\b/i, ...capitalisedWord("Express", "| Entry| interest")],
@@ -79,6 +102,25 @@ const TRICKY_SKILLS: Partial<Record<(typeof SKILLS)[number], RegExp[]>> = {
     ),
   ],
 };
+
+// The same aliases must enter the full-text candidate pool before skill checks.
+export function skillAliases(skill: string): string[] {
+  switch (skill) {
+    case "Go":
+      return ["golang"];
+    case "Swift":
+      return ["swiftui"];
+    case "Express":
+      return ["expressjs"];
+    default:
+      return [];
+  }
+}
+
+export function ambiguousSkillPatterns(term: string) {
+  const skill = findSkill(term);
+  return skill ? TRICKY_SKILLS[skill] : undefined;
+}
 
 const skillMatchers = SKILLS.map((skill) => ({
   skill,

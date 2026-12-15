@@ -16,6 +16,10 @@ export const users = pgTable("users", {
   username: text("username").notNull().unique(),
   email: text("email").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
+  searchFocus: text("search_focus")
+    .$type<"both" | "computing" | "life">()
+    .notNull()
+    .default("both"),
   skills: text("skills").array().notNull().default([]),
   resumeUrl: text("resume_url"),
   // The uploaded CV (stored privately on Cloudinary, see lib/cloudinary.ts)

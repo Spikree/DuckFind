@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { SlidersHorizontalIcon, XIcon } from 'lucide-react'
+import { useAuth } from '@/context/auth'
+import { focusLabels, sponsorshipLabels } from '@/lib/opportunities'
+import SearchFocus from '@/components/SearchFocus'
 import JobCard from '@/components/JobCard'
 import JobFilters from '@/components/JobFilters'
 import Pager from '@/components/Pager'
@@ -24,7 +27,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet'
-import { useMyJobs } from '@/context/myJobs'
+import { useJobResults } from '@/lib/useJobResults'
 import { toQuery } from '@/lib/api'
 import { seniorityLabels, toInternship, workplaceLabels } from '@/lib/internship'
 import { useApi } from '@/lib/useApi'
@@ -32,17 +35,22 @@ import { usePageTitle } from '@/lib/usePageTitle'
 
 const PAGE_SIZE = 20
 const postedLabels = { 1: 'Last day', 7: 'Last week', 30: 'Last month' }
-const sortLabels = { newest: 'Newest first', oldest: 'Oldest first', title: 'Title A–Z', relevance: 'Best match' }
+const sortLabels = { shortlist: 'Shortlist order', newest: 'Newest first', oldest: 'Oldest first', title: 'Title A–Z', relevance: 'Best match' }
 
 // The filters live in the address bar (?uk=all&seniority=intern), so a search can be shared or bookmarked
-function readFilters(params) {
+function readFilters(params, kind, focus) {
   const list = (key) => (params.get(key) || '').split(',').filter(Boolean)
   return {
     keywords: params.get('keywords') || '',
     sort: params.get('sort') || '',
     sponsors: params.get('sponsors') === 'true',
-    // UK jobs are shown unless the address says uk=all
-    uk: params.get('uk') !== 'all',
+    kind,
+    view: params.get('view') === 'archive' ? 'archive' : 'open',
+    early: kind === 'job' && params.get('early') === 'true',
+    field: params.get('field') || focus,
+    topic: params.get('topic') || '',
+    sponsorship: params.get('sponsorship') || '',
+    region: params.get('uk') === 'all' || params.get('region') === 'world' ? 'world' : 'uk-eu',
     seniority: list('seniority'),
     workplace: list('workplace'),
     country: params.get('country') || '',
@@ -56,10 +64,8 @@ function readFilters(params) {
 function withChanges(params, changes) {
   const next = new URLSearchParams(params)
   for (const [key, value] of Object.entries(changes)) {
-    if (key === 'uk') {
-      if (value) next.delete('uk')
-      else next.set('uk', 'all')
-    } else if (Array.isArray(value) ? value.length > 0 : Boolean(value)) {
+    if (key === 'region') next.delete('uk')
+    if (Array.isArray(value) ? value.length > 0 : Boolean(value)) {
       next.set(key, Array.isArray(value) ? value.join(',') : String(value))
     } else {
       next.delete(key)
@@ -70,15 +76,28 @@ function withChanges(params, changes) {
   return next
 }
 
+function selectedSort(filters) {
+  if (filters.sort && (filters.sort !== 'relevance' || filters.keywords)) return filters.sort
+  if (filters.keywords) return 'relevance'
+  return filters.view === 'open' && filters.field === 'life' ? 'shortlist' : 'newest'
+}
+
 function jobsPath(filters) {
   return (
     '/jobs?' +
     toQuery({
       keywords: filters.keywords,
       // "Best match" only works with a search
-      sort: filters.sort === 'relevance' && !filters.keywords ? '' : filters.sort,
+      sort: selectedSort(filters),
+      topic: filters.topic,
+      early: filters.early ? 'true' : '',
       sponsors: filters.sponsors ? 'true' : '',
-      uk: filters.uk ? 'true' : '',
+      uk: filters.sponsors ? 'true' : '',
+      kind: filters.kind,
+      view: filters.view,
+      field: filters.field,
+      sponsorship: filters.sponsorship,
+      region: filters.region === 'world' ? '' : filters.region,
       seniority: filters.seniority.join(','),
       workplace: filters.workplace.join(','),
       country: filters.country,
@@ -95,8 +114,12 @@ function jobsPath(filters) {
 function activeFilters(filters, options) {
   const active = []
   if (filters.keywords) active.push(['“' + filters.keywords + '”', { keywords: '', sort: '' }])
-  if (filters.sponsors) active.push(['Visa sponsors', { sponsors: false }])
-  if (filters.uk) active.push(['UK jobs', { uk: false }])
+  if (filters.sponsors) active.push(['UK register match', { sponsors: false }])
+  if (filters.field !== 'any') active.push([focusLabels[filters.field], { field: 'any', topic: '' }])
+  if (filters.early) active.push(['Early career', { early: false }])
+  if (filters.topic) active.push([filters.topic, { topic: '' }])
+  if (filters.sponsorship) active.push([sponsorshipLabels[filters.sponsorship], { sponsorship: '' }])
+  if (filters.region === 'uk-eu') active.push(['UK and EU', { region: 'world' }])
   for (const level of filters.seniority) {
     active.push([seniorityLabels[level] || level, { seniority: filters.seniority.filter((l) => l !== level) }])
   }
@@ -113,16 +136,27 @@ function activeFilters(filters, options) {
   return active
 }
 
-export default function Jobs() {
-  usePageTitle('Browse jobs')
+export default function Jobs({ kind = 'job' }) {
+  const phd = kind === 'phd'
+  const { user, loading: authLoading } = useAuth()
+  const noun = phd ? 'PhD' : 'job'
+  usePageTitle(phd ? 'PhD opportunities' : 'Browse jobs')
   const [params, setParams] = useSearchParams()
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const { isHidden } = useMyJobs()
-  const filters = readFilters(params)
+  const filters = readFilters(params, kind, user?.searchFocus || 'any')
 
-  const options = useApi('/jobs/filters')
-  const results = useApi(jobsPath(filters))
-  const filterOptions = options.data?.filters
+  const archived = filters.view === 'archive'
+  const searchHints = {
+    life: phd ? 'Try tumour immunology or microbiology' : 'Try research assistant or clinical trials',
+    computing: phd ? 'Try computer science or machine learning' : 'Try software engineer or data analyst',
+  }
+  const options = useApi(authLoading ? null : '/jobs/filters?' + toQuery({
+    kind, view: filters.view, field: filters.field,
+    early: filters.early ? 'true' : '',
+    region: filters.region === 'world' ? '' : filters.region,
+  }))
+  const results = useJobResults(authLoading ? null : jobsPath(filters))
+  const filterOptions = options.loading ? undefined : options.data?.filters
 
   // Back to the top when moving between pages of results
   useEffect(() => {
@@ -134,7 +168,7 @@ export default function Jobs() {
   }
 
   function clearAll() {
-    setParams(new URLSearchParams())
+    setParams(archived ? { view: 'archive' } : {})
   }
 
   function search(event) {
@@ -143,17 +177,16 @@ export default function Jobs() {
     change({ keywords, sort: '' })
   }
 
-  const data = results.data
+  const data = authLoading || results.loading ? null : results.data
   const internships = data ? data.jobs.map(toInternship) : []
-  // Jobs hidden on this page just now are gone from the list; take them off the count too
-  const total = data ? data.total - data.jobs.filter((job) => isHidden(job._id)).length : 0
+  const total = data?.total ?? 0
   const active = activeFilters(filters, filterOptions)
-  const sortValue = filters.sort || (filters.keywords ? 'relevance' : 'newest')
-  const sorts = filters.keywords ? ['relevance', 'newest', 'oldest', 'title'] : ['newest', 'oldest', 'title']
+  const sortValue = selectedSort(filters)
+  const sorts = [...(filters.keywords ? ['relevance'] : []), 'shortlist', 'newest', 'oldest', 'title']
 
   let status = ''
-  if (results.loading) status = 'Loading jobs…'
-  else if (data) status = total.toLocaleString() + (total === 1 ? ' job' : ' jobs')
+  if (authLoading || results.loading) status = 'Loading ' + noun + 's…'
+  else if (data) status = total.toLocaleString() + ' ' + noun + (total === 1 ? '' : 's')
 
   const filterPanel = (idPrefix) => (
     <JobFilters
@@ -168,24 +201,45 @@ export default function Jobs() {
   return (
     <div className="mx-auto max-w-6xl px-5 py-10 sm:py-14">
       <h1 className="text-4xl leading-none font-black tracking-tight font-wide sm:text-5xl">
-        Browse internships and jobs
+        {phd ? 'PhD opportunities' : 'Jobs and internships'}
       </h1>
       <p className="mt-3 max-w-2xl text-lg text-muted-foreground">
-        {filterOptions
-          ? 'Jobs from ' + filterOptions.companies.length + ' companies, checked against the UK visa sponsor register.'
-          : 'Jobs from companies hiring now, checked against the UK visa sponsor register.'}
+        {phd
+          ? 'Explore doctoral projects, studentships and salaried research positions. Check each call for overseas fees and eligibility.'
+          : 'Explore roles in computing, data and life sciences. Sponsorship labels come from the wording of each vacancy.'}
       </p>
+
+      <div className="mt-6 flex flex-wrap items-center gap-3" role="group" aria-label="Listing status">
+        <Button variant={archived ? 'outline' : 'default'} aria-pressed={!archived}
+          onClick={() => change({ view: '', sort: '', postedWithin: '' })}>
+          Open {phd ? 'PhDs' : 'jobs'}
+        </Button>
+        <Button variant={archived ? 'default' : 'outline'} aria-pressed={archived}
+          onClick={() => change({ view: 'archive', sort: '', postedWithin: '' })}>
+          Archive
+        </Button>
+      </div>
+      {archived && (
+        <p className="mt-3 text-muted-foreground">
+          Deadlines that have passed and listings withdrawn by employers. Your saved items and applications stay in Tracker.
+        </p>
+      )}
+      {user?.searchFocus === 'both' && !params.has('field') && (
+        <div className="mt-6 max-w-2xl">
+          <SearchFocus onSelect={clearAll} />
+        </div>
+      )}
 
       {/* key: the box refills with the current search when it changes elsewhere, e.g. a removed chip */}
       <form key={filters.keywords} role="search" onSubmit={search} className="mt-8 flex max-w-2xl gap-3">
         <Label htmlFor="jobs-search" className="sr-only">
-          Search jobs
+          Search {noun}s
         </Label>
         <Input
           id="jobs-search"
           name="keywords"
           defaultValue={filters.keywords}
-          placeholder="Search titles and descriptions"
+          placeholder={searchHints[filters.field] || (phd ? 'Try cancer, microbiology or machine learning' : 'Try software engineer or research assistant')}
         />
         <Button type="submit">Search</Button>
       </form>
@@ -222,7 +276,7 @@ export default function Jobs() {
                 </SheetHeader>
                 <div className="px-4">{filterPanel('sheet-filter')}</div>
                 <SheetFooter>
-                  <Button onClick={() => setFiltersOpen(false)}>Show {status || 'jobs'}</Button>
+                  <Button onClick={() => setFiltersOpen(false)}>Show {status || 'results'}</Button>
                 </SheetFooter>
               </SheetContent>
             </Sheet>
@@ -271,7 +325,7 @@ export default function Jobs() {
               <JobListSkeleton />
             ) : data.total === 0 ? (
               <EmptyState
-                title="No jobs match these filters"
+                title={archived ? 'No archived results match these filters' : 'No results match these filters'}
                 action={
                   <Button variant="outline" onClick={clearAll}>
                     Clear all filters
@@ -292,7 +346,7 @@ export default function Jobs() {
             )}
           </div>
 
-          {data && (
+          {data && !results.loading && !results.error && (
             <Pager
               page={filters.page}
               totalPages={data.totalPages}

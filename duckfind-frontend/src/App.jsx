@@ -3,8 +3,8 @@ import { Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-ro
 import { MoonIcon, SunIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import duckfindIcon from '@/assets/duckfindicon.png'
-import darkfindIcon from '@/assets/duckfindiconsplendid.png'
 import { Duck, Waves } from '@/components/Duck'
+import RefreshButton from '@/components/RefreshButton'
 import RequireAuth from '@/components/RequireAuth'
 import { PageLoading } from '@/components/States'
 import { Button } from '@/components/ui/button'
@@ -26,6 +26,7 @@ import Home from '@/pages/Home'
 // The other pages download only when someone opens them, so the home page loads faster
 const Jobs = lazy(() => import('@/pages/Jobs'))
 const JobDetail = lazy(() => import('@/pages/JobDetail'))
+const Scholarships = lazy(() => import('@/pages/Scholarships'))
 const Matches = lazy(() => import('@/pages/Matches'))
 const Profile = lazy(() => import('@/pages/Profile'))
 const MyJobs = lazy(() => import('@/pages/MyJobs'))
@@ -33,7 +34,7 @@ const Login = lazy(() => import('@/pages/Login'))
 const Register = lazy(() => import('@/pages/Register'))
 const NotFound = lazy(() => import('@/pages/NotFound'))
 
-// On phones the three links share the row equally, so a long label can wrap onto two lines
+// On phones the links sit two to a row, so a long label can wrap onto two lines
 function navClass({ isActive }) {
   return cn(
     'inline-flex min-h-11 items-center justify-center rounded-md border-2 px-2 text-center text-sm leading-tight font-bold sm:px-4 sm:text-base sm:whitespace-nowrap',
@@ -111,22 +112,29 @@ function Navbar() {
         className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-2 gap-y-3 px-5 py-3 sm:gap-x-6"
       >
         <Link to="/" className="shrink-0">
-          <img src={useTheme === "dark" ? duckfindIcon : darkfindIcon} alt="Duckfind home" className="h-6 w-auto sm:h-8" />
+          <img src={duckfindIcon } alt="Duckfind home" className="h-6 w-auto sm:h-8" />
         </Link>
 
-        <div className="order-last grid w-full grid-cols-3 gap-2 sm:flex lg:order-none lg:ml-auto lg:w-auto">
+        <div className="order-last grid w-full grid-cols-3 gap-1 sm:flex sm:justify-center xl:order-none xl:ml-auto xl:w-auto">
           <NavLink to="/jobs" className={navClass}>
-            Browse Internships
+            Jobs
+          </NavLink>
+          <NavLink to="/phds" className={navClass}>
+            PhDs
+          </NavLink>
+          <NavLink to="/scholarships" className={navClass}>
+            Funding
           </NavLink>
           <NavLink to="/matches" className={navClass}>
-            My Matches
+            Shortlist
           </NavLink>
           <NavLink to="/my-jobs" className={navClass}>
-            My Jobs
+            Tracker
           </NavLink>
         </div>
 
-        <div className="ml-auto flex items-center gap-1.5 sm:gap-2 lg:ml-0">
+        <div className="ml-auto flex items-center gap-1.5 sm:gap-2 xl:ml-0">
+          {!loading && user ? <RefreshButton /> : null}
           <ThemeToggle />
           {loading ? null : user ? (
             <UserMenu user={user} />
@@ -161,11 +169,23 @@ function Footer() {
     <footer className="mt-16 bg-water">
       <div aria-hidden="true" className="relative">
         <Duck className="absolute -top-9 right-[12%] w-14" />
+        {/* Easter egg: a tiny pink duckling paddling behind the big duck, bobs when you hover it */}
+        <span
+          title="You found the pink duck!"
+          className="absolute -top-7 right-[22%] w-7 hover:animate-duck-bob"
+          style={{ '--duck': '#f9a8d4', '--duck-dark': '#ec4899' }}
+        >
+          <Duck className="block w-full" />
+        </span>
         <Waves className="block h-4 w-full -translate-y-full text-water" />
       </div>
       <div className="mx-auto max-w-6xl px-5 pt-2 pb-8 text-sm text-muted-foreground">
-        Jobs come from company job boards on Greenhouse. Visa sponsor status comes from the UK
-        government's register of licensed sponsors.
+        Listings come from universities, Greenhouse, SmartRecruiters and Arbetsförmedlingen.{' '}
+        Filtered and labelled academic data from{' '}
+        <a className="underline" href="https://stillopen.org/dataset-positions">Still Open</a>{' '}
+        are shared under{' '}
+        <a className="underline" href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>.{' '}
+        Check eligibility, funding and deadlines on the original listing before applying.
       </div>
     </footer>
   )
@@ -200,12 +220,14 @@ function App() {
         <Suspense fallback={<PageLoading />}>
           <Routes>
             <Route path="/" element={<Home />} />
-            <Route path="/jobs" element={<Jobs />} />
+            <Route path="/jobs" element={<Jobs key="jobs" />} />
+            <Route path="/phds" element={<Jobs key="phds" kind="phd" />} />
             <Route path="/jobs/:id" element={<JobDetail />} />
+            <Route path="/scholarships" element={<Scholarships />} />
             <Route
               path="/matches"
               element={
-                <RequireAuth title="My matches" reason="Log in to see jobs that match your skills.">
+                <RequireAuth title="My shortlist" reason="Log in to see jobs and PhDs in your fields.">
                   <Matches />
                 </RequireAuth>
               }
@@ -213,7 +235,7 @@ function App() {
             <Route
               path="/my-jobs"
               element={
-                <RequireAuth title="My jobs" reason="Log in to see your saved jobs and keep track of your applications.">
+                <RequireAuth title="Tracker" reason="Log in to see your saved opportunities and applications.">
                   <MyJobs />
                 </RequireAuth>
               }

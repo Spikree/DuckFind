@@ -1,9 +1,10 @@
 import { Link } from 'react-router'
 import { CardActions } from '@/components/JobActions'
 import { Badge } from '@/components/ui/badge'
-import VisaStamp from '@/components/VisaStamp'
+import { RoleBadge } from '@/components/Eligibility'
+import { focusLabels } from '@/lib/opportunities'
 import { useMyJobs } from '@/context/myJobs'
-import { closingInfo, isNew, postedLabel, VISA_TAG } from '@/lib/internship'
+import { closingInfo, isNew, postedLabel } from '@/lib/internship'
 
 // Why a job is on My matches: its score, the skills it asks for that you have, and the ones you don't
 function MatchSummary({ match }) {
@@ -36,9 +37,8 @@ export default function JobCard({ internship, showHidden = false }) {
   const { isHidden } = useMyJobs()
   if (!showHidden && isHidden(internship.id)) return null
 
-  const sponsor = internship.tags.includes(VISA_TAG)
-  const tags = internship.tags.filter((tag) => tag !== VISA_TAG)
-  const closing = closingInfo(internship.closingDate)
+  const tags = [...internship.tags, ...internship.fields.map((field) => focusLabels[field])]
+  const closing = closingInfo(internship.closingDate, internship.stale)
   const job = {
     id: internship.id,
     title: internship.title,
@@ -63,13 +63,15 @@ export default function JobCard({ internship, showHidden = false }) {
           <p className="mt-1 font-bold">{internship.provider}</p>
           <p className="text-muted-foreground">{internship.address}</p>
         </div>
-        {sponsor && <VisaStamp className="shrink-0 self-start sm:mt-1" />}
+        {internship.kind === 'phd'
+          ? <Badge variant="outline">{internship.evidence.funding ? 'Funding details' : 'Check funding'}</Badge>
+          : <RoleBadge status={internship.sponsorship} />}
       </div>
 
       {internship.match && <MatchSummary match={internship.match} />}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        {isNew(internship.postedAt) && <Badge className="bg-bill text-duck-ink">New</Badge>}
+        {!closing?.closed && isNew(internship.postedAt) && <Badge className="bg-bill text-duck-ink">New</Badge>}
         {tags.map((tag) => (
           <Badge key={tag} variant="secondary">
             {tag}
@@ -84,7 +86,7 @@ export default function JobCard({ internship, showHidden = false }) {
           ) : (
             <span className="text-sm font-bold">{closing.short}</span>
           ))}
-        <CardActions job={job} />
+        <CardActions job={job} closed={closing?.closed} />
       </div>
     </li>
   )

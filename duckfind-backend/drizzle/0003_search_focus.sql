@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "search_focus" text DEFAULT 'both' NOT NULL;

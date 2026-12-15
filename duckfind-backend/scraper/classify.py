@@ -9,21 +9,30 @@ import re
 from typing import List, Pattern, Tuple
 
 UK_PATTERN = re.compile(
-    r"\b(uk|u\.k\.|united kingdom|great britain|england|scotland|wales|northern ireland|"
+    r"\b(england|scotland|wales|northern ireland|"
     r"london|manchester|edinburgh|glasgow|cardiff|bristol|cambridge|oxford|birmingham|leeds|"
     r"belfast|liverpool|newcastle|sheffield|nottingham|reading|brighton|bath|milton keynes)\b",
     re.IGNORECASE,
 )
-# Places that share a UK place's name
+# Check each location separately so Ontario cannot cancel a separate London office.
+LOCATION_SEPARATOR = re.compile(r"[;|/•]|\s+(?:or|&)\s+", re.IGNORECASE)
+UK_COUNTRY = re.compile(r"\b(uk|u\.k|united kingdom|great britain)\b", re.IGNORECASE)
 NOT_UK_PATTERN = re.compile(
-    r"\b(massachusetts|ontario|kentucky|ohio|connecticut|new south wales)\b"
-    r"|cambridge,\s*ma\b|london,\s*on\b",
+    r"\b(massachusetts|ontario|kentucky|ohio|connecticut|new south wales|alabama|"
+    r"pennsylvania|united states|usa|canada|australia)\b|london,\s*on\b",
     re.IGNORECASE,
 )
 
 
 def is_uk_location(name: str) -> bool:
-    return bool(name and UK_PATTERN.search(name) and not NOT_UK_PATTERN.search(name))
+    for place in LOCATION_SEPARATOR.split(name or ""):
+        if UK_COUNTRY.search(place):
+            return True
+        if UK_PATTERN.search(place) and not (
+            NOT_UK_PATTERN.search(place) or US_STATE_PATTERN.search(place)
+        ):
+            return True
+    return False
 
 
 def _words(*terms: str) -> Pattern[str]:
@@ -40,7 +49,7 @@ US_STATE_PATTERN = re.compile(
 # (country name, pattern). The UK is handled by is_uk_location above.
 COUNTRY_PATTERNS: List[Tuple[str, Pattern[str]]] = [
     ("United States", re.compile(
-        r"\b(united states|u\.s\.a?\.?|america|new york|nyc|san francisco|seattle|austin|chicago|"
+        r"\b(united states|u\.s(?:\.a)?|america|new york|nyc|san francisco|seattle|austin|chicago|"
         r"boston|los angeles|denver|atlanta|washington,? d\.?c\.?|miami|dallas|houston|"
         r"california|texas|colorado|illinois|georgia|florida|oregon|massachusetts|virginia|"
         r"pennsylvania|north carolina|new jersey|arizona|nevada|utah|minnesota|ohio|michigan|"
@@ -50,7 +59,7 @@ COUNTRY_PATTERNS: List[Tuple[str, Pattern[str]]] = [
         re.IGNORECASE,
     )),
     ("Ireland", _words("ireland", "dublin", "cork", "galway")),
-    ("Canada", _words("canada", "toronto", "vancouver", "montreal", "ottawa", "calgary",
+    ("Canada", _words("canada", r"london,\s*on", "toronto", "vancouver", "montreal", "ottawa", "calgary",
                       "alberta", "ontario", "british columbia", "quebec")),
     ("Germany", _words("germany", "berlin", "munich", "münchen", "hamburg", "frankfurt", "cologne", "düsseldorf", "dusseldorf")),
     ("France", _words("france", "paris", "lyon", "bordeaux", "grenoble", "nantes", "montpellier",
@@ -62,6 +71,10 @@ COUNTRY_PATTERNS: List[Tuple[str, Pattern[str]]] = [
     ("Belgium", _words("belgium", "brussels", "bruxelles")),
     ("Luxembourg", _words("luxembourg")),
     ("Slovenia", _words("slovenia", "ljubljana")),
+    ("Slovakia", _words("slovakia", "bratislava")),
+    ("Croatia", _words("croatia", "zagreb")),
+    ("Cyprus", _words("cyprus", "nicosia", "limassol")),
+    ("Malta", _words("malta", "valletta")),
     ("Switzerland", _words("switzerland", "zurich", "zürich", "geneva")),
     ("Austria", _words("austria", "vienna")),
     ("Sweden", _words("sweden", "stockholm")),

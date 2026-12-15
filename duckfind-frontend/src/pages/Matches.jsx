@@ -1,4 +1,5 @@
 import { Link, useSearchParams } from 'react-router'
+import { focusLabels } from '@/lib/opportunities'
 import JobCard from '@/components/JobCard'
 import Pager from '@/components/Pager'
 import { EmptyState, ErrorState, JobListSkeleton } from '@/components/States'
@@ -8,16 +9,21 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useAuth } from '@/context/auth'
-import { useMyJobs } from '@/context/myJobs'
+import { useJobResults } from '@/lib/useJobResults'
 import { toQuery } from '@/lib/api'
 import { toInternship } from '@/lib/internship'
-import { useApi } from '@/lib/useApi'
 import { usePageTitle } from '@/lib/usePageTitle'
 
 const PAGE_SIZE = 20
 
 // What each tab matches jobs against: the skills on the profile, or the keywords found in the CV
 const SOURCES = {
+  focus: {
+    tab: 'My fields',
+    label: 'Search focus',
+    edit: 'Edit focus',
+    intro: 'UK and EU opportunities in your fields. Sponsorship wording, early career roles and upcoming deadlines influence the order.',
+  },
   skills: {
     tab: 'From your skills',
     label: 'Your skills',
@@ -41,50 +47,57 @@ const SOURCES = {
 // Matches are jobs scored on the user's skills or CV and their education, best match first
 // (GET /api/jobs/matches?from=skills|cv)
 export default function Matches() {
-  usePageTitle('My matches')
+  usePageTitle('My shortlist')
   const { user } = useAuth()
   const [params, setParams] = useSearchParams()
-  const from = params.get('from') === 'cv' ? 'cv' : 'skills'
+  const from = ['cv', 'skills'].includes(params.get('from')) ? params.get('from') : 'focus'
+  const focus = user.searchFocus || 'both'
+  const kind = ['job', 'phd'].includes(params.get('kind')) ? params.get('kind') : 'all'
   const source = SOURCES[from]
-  const skills = (from === 'cv' ? user.resumeKeywords : user.skills) || []
+  const skills = from === 'focus' ? [focusLabels[focus]] : (from === 'cv' ? user.resumeKeywords : user.skills) || []
 
-  // Visa sponsors and UK are on unless the address turns them off
-  const sponsorsOnly = params.get('sponsors') !== 'all'
-  const ukOnly = params.get('uk') !== 'all'
+  const sponsorsOnly = params.get('sponsors') === 'true'
+  const regional = params.get('region') !== 'world'
   const earlyCareer = params.get('level') === 'early'
   const page = Math.max(1, Number(params.get('page')) || 1)
 
   const path = skills.length
-    ? '/jobs/matches?' +
+    ? (from === 'focus' ? '/jobs?' : '/jobs/matches?') +
       toQuery({
         from: from === 'cv' ? 'cv' : '',
+        field: focus,
+        sort: from === 'focus' ? 'shortlist' : '',
+        kind,
         sponsors: sponsorsOnly ? 'true' : '',
-        uk: ukOnly ? 'true' : '',
-        seniority: earlyCareer ? 'intern,graduate,junior' : '',
+        uk: sponsorsOnly ? 'true' : '',
+        region: regional ? 'uk-eu' : '',
+        early: earlyCareer ? 'true' : '',
         page,
         limit: PAGE_SIZE,
       })
     : null
-  const results = useApi(path)
-  const data = results.data
-  const { isHidden } = useMyJobs()
-  // Jobs hidden just now are gone from the list; take them off the count too
-  const total = data ? data.total - data.jobs.filter((job) => isHidden(job._id)).length : 0
+  const results = useJobResults(path)
+  const data = results.loading ? null : results.data
+  const total = data?.total ?? 0
 
   function setOption(key, value) {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
     else next.delete(key)
+    if (key === 'kind') {
+      next.delete('sponsors')
+      next.delete('level')
+    }
     next.delete('page')
     setParams(next)
   }
 
   const toggles = [
-    ['matches-sponsors', 'Visa sponsors only', sponsorsOnly, (on) => setOption('sponsors', on ? '' : 'all')],
-    ['matches-uk', 'UK jobs only', ukOnly, (on) => setOption('uk', on ? '' : 'all')],
+    ['matches-region', 'UK and EU only', regional, (on) => setOption('region', on ? '' : 'world')],
+    ['matches-sponsors', 'UK register match', sponsorsOnly, (on) => setOption('sponsors', on ? 'true' : '')],
     [
       'matches-early',
-      'Internships, graduate and junior roles only',
+      'Early-career roles and PhDs only',
       earlyCareer,
       (on) => setOption('level', on ? 'early' : ''),
     ],
@@ -92,13 +105,14 @@ export default function Matches() {
 
   return (
     <div className="mx-auto max-w-4xl px-5 py-10 sm:py-14">
-      <h1 className="text-4xl leading-none font-black tracking-tight font-wide sm:text-5xl">My matches</h1>
+      <h1 className="text-4xl leading-none font-black tracking-tight font-wide sm:text-5xl">My shortlist</h1>
       <p className="mt-3 max-w-2xl text-lg text-muted-foreground">{source.intro}</p>
 
       {/* Each tab is its own address (?from=cv), so it can be linked to and the back button works */}
-      <Tabs value={from} onValueChange={(next) => setOption('from', next === 'cv' ? 'cv' : '')} className="mt-8">
+      <Tabs value={from} onValueChange={(next) => setOption('from', next)} className="mt-8">
         <TabsList aria-label="Find matches">
-          <TabsTrigger value="skills">{SOURCES.skills.tab}</TabsTrigger>
+          <TabsTrigger value="focus">My fields</TabsTrigger>
+          <TabsTrigger value="skills">Skills</TabsTrigger>
           <TabsTrigger value="cv">{SOURCES.cv.tab}</TabsTrigger>
         </TabsList>
 
@@ -134,8 +148,14 @@ export default function Matches() {
                       </Button>
                     </div>
 
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      {[['all', 'All'], ['job', 'Jobs'], ['phd', 'PhDs']].map(([key, label]) => (
+                        <Button key={key} size="sm" aria-pressed={kind === key} variant={kind === key ? 'default' : 'outline'}
+                          onClick={() => setOption('kind', key)}>{label}</Button>
+                      ))}
+                    </div>
                     <div className="mt-5 grid gap-4 border-t-2 border-ink pt-5 sm:grid-cols-3">
-                      {toggles.map(([id, label, checked, onChange]) => (
+                      {toggles.slice(0, kind === 'phd' ? 1 : 3).map(([id, label, checked, onChange]) => (
                         <div key={id} className="flex items-center justify-between gap-3 sm:justify-start">
                           <Label htmlFor={id} className="font-bold sm:order-2">
                             {label}
@@ -160,7 +180,7 @@ export default function Matches() {
                     ) : !data ? (
                       <JobListSkeleton />
                     ) : data.total === 0 ? (
-                      <EmptyState title="No jobs match all of these settings">
+                      <EmptyState title="No results match these settings">
                         {from === 'cv'
                           ? 'Turn off one of the switches above, or try the matches from your skills.'
                           : 'Turn off one of the switches above, or add more skills to your profile.'}
@@ -177,7 +197,7 @@ export default function Matches() {
                     )}
                   </div>
 
-                  {data && (
+                  {data && !results.loading && !results.error && (
                     <Pager
                       page={page}
                       totalPages={data.totalPages}

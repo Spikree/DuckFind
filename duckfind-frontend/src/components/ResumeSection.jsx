@@ -96,7 +96,7 @@ export default function ResumeSection() {
     <Section
       id="cv-heading"
       title="CV"
-      intro="Upload your CV as a PDF and My matches will show jobs that fit it. Only you can download it."
+      intro="Upload your CV as a PDF and your shortlist will show jobs that fit it. Only you can download it."
     >
       {hasResume ? (
         <>

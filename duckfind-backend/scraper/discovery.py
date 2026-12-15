@@ -15,11 +15,12 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
-from config import MAX_DISCOVERY_PAGES_PER_HOST, REQUEST_TIMEOUT_SECONDS
+from config import MAX_DISCOVERY_PAGES_PER_HOST
 
 log = logging.getLogger(__name__)
 
 COLLECTIONS_URL = "https://index.commoncrawl.org/collinfo.json"
+DISCOVERY_TIMEOUT = (4, 10)
 HOSTS = ("job-boards.greenhouse.io", "boards.greenhouse.io")
 TOKEN_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{1,60}$")
 # First path segments that aren't company tokens
@@ -27,7 +28,11 @@ NOT_TOKENS = {"embed", "v1", "jobs", "job_app", "api", "assets", "static", "favi
 
 
 def token_from_url(url: str) -> str | None:
+    if not isinstance(url, str):
+        return None
     parsed = urlparse(url)
+    if parsed.scheme not in ("https", "http") or parsed.hostname not in HOSTS:
+        return None
     segments = [s for s in parsed.path.split("/") if s]
     if not segments:
         return None
@@ -45,9 +50,13 @@ def token_from_url(url: str) -> str | None:
 def discover_tokens(session: requests.Session) -> Set[str]:
     tokens: Set[str] = set()
     try:
-        collections = session.get(COLLECTIONS_URL, timeout=REQUEST_TIMEOUT_SECONDS).json()
+        response = session.get(COLLECTIONS_URL, timeout=DISCOVERY_TIMEOUT)
+        response.raise_for_status()
+        collections = response.json()
         cdx_api = collections[0]["cdx-api"]
-    except (requests.RequestException, ValueError, KeyError, IndexError) as err:
+        if not isinstance(cdx_api, str) or not cdx_api.startswith("https://index.commoncrawl.org/"):
+            raise ValueError("Invalid index URL")
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as err:
         log.warning("Discovery skipped, couldn't load Common Crawl collections: %s", err)
         return tokens
 
@@ -57,7 +66,7 @@ def discover_tokens(session: requests.Session) -> Set[str]:
                 response = session.get(
                     cdx_api,
                     params={"url": f"{host}/*", "output": "json", "fl": "url", "page": page},
-                    timeout=REQUEST_TIMEOUT_SECONDS,
+                    timeout=DISCOVERY_TIMEOUT,
                 )
                 if response.status_code == 400:
                     break  # past the last page

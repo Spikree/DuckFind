@@ -20,7 +20,7 @@ export class Internship {
   }
 }
 
-export const VISA_TAG = "Visa sponsor"
+
 
 // Labels shown on the tags of each result
 export const seniorityLabels = {
@@ -36,7 +36,7 @@ export const workplaceLabels = { remote: "Remote", hybrid: "Hybrid", onsite: "On
 // Tags for what a job's title and location actually say. "mid" and "onsite" are only what the
 // scraper assumes when a job doesn't say, so they aren't shown as facts (they can still be filtered).
 export function jobTags(job) {
-  const tags = []
+  const tags = [...(job.topics || [])]
   if (job.seniority !== 'mid' && seniorityLabels[job.seniority]) tags.push(seniorityLabels[job.seniority])
   for (const place of job.workplace || []) {
     if (place !== 'onsite' && workplaceLabels[place]) tags.push(workplaceLabels[place])
@@ -47,16 +47,16 @@ export function jobTags(job) {
 // Turns a job from our backend (GET /api/jobs) into an Internship
 export function toInternship(job) {
   const tags = jobTags(job)
-  if (job.sponsorsVisa) tags.push(VISA_TAG)
+  if (job.kind === "phd") tags.unshift("PhD")
 
-  return new Internship(
+  const result = new Internship(
     job.title,
     job.company ? job.company.name : "",
     "",
     "",
     job.descriptionHtml || "",
     job.location || "",
-    "Greenhouse",
+    job.source || "Greenhouse",
     "",
     job.url,
     tags,
@@ -65,6 +65,7 @@ export function toInternship(job) {
     job.closingDate,
     job.match,
   )
+  return Object.assign(result, { stale: job.stale, sponsorship: job.sponsorship, kind: job.kind, fields: job.fields || [], evidence: job.evidence || {} })
 }
 
 // Posted in the last 3 days
@@ -85,15 +86,19 @@ export function postedLabel(date) {
 
 // When applications close: { short: "Closes 1 Nov", long: "Applications close 1 November 2026", soon, closed }
 // Null when the company didn't give a closing date.
-export function closingInfo(date) {
+export function closingInfo(date, stale = false) {
+  if (stale) return { short: 'Withdrawn', long: 'This vacancy is no longer listed.', soon: false, closed: true }
   if (!date) return null
   const closes = new Date(date)
-  const daysLeft = Math.ceil((closes.getTime() - Date.now()) / 86_400_000)
-  const sameYear = closes.getFullYear() === new Date().getFullYear()
-  const short = closes.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) })
-  const long = closes.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+  if (Number.isNaN(closes.getTime())) return null
+  // The API includes listings until the end of their published UTC closing day.
+  const today = new Date()
+  const daysLeft = (closes.setUTCHours(0, 0, 0, 0) - today.setUTCHours(0, 0, 0, 0)) / 86_400_000
+  const sameYear = closes.getUTCFullYear() === today.getUTCFullYear()
+  const short = closes.toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) })
+  const long = closes.toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' })
 
-  if (daysLeft < 0) return { short: 'Closed', long: 'Applications closed on ' + long, soon: false, closed: true }
+  if (daysLeft < 0) return { short: 'Closed ' + short, long: 'Applications closed on ' + long, soon: false, closed: true }
   if (daysLeft === 0) return { short: 'Closes today', long: 'Applications close today', soon: true, closed: false }
   if (daysLeft <= 7) {
     const days = daysLeft === 1 ? '1 day' : daysLeft + ' days'

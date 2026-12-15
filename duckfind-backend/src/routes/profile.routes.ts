@@ -22,6 +22,7 @@ import {
   removeSkill,
   updateEmail,
   updatePassword,
+  updateSearchFocus,
 } from "../controllers/profile.controller.js";
 import { getResume, removeResume, uploadResume } from "../controllers/resume.controller.js";
 import { uploadResumeFile } from "../middleware/upload.middleware.js";
@@ -30,6 +31,7 @@ import { credentialsLimiter } from "./auth.routes.js";
 
 export const profileRouter = Router();
 
+profileRouter.patch("/search-focus", verifyToken, updateSearchFocus);
 profileRouter.post("/skills", verifyToken, addSkill);
 profileRouter.delete("/skills/:skill", verifyToken, removeSkill);
 profileRouter.patch("/email", verifyToken, credentialsLimiter, updateEmail);

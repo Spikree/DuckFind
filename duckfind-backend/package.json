@@ -23,9 +23,14 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "scrape": "scraper/.venv/bin/python scraper/main.py",
-    "scrape:once": "scraper/.venv/bin/python scraper/main.py --once",
-    "scrape:setup": "python3 -m venv scraper/.venv && scraper/.venv/bin/pip install -r scraper/requirements.txt"
+    "seed:scholarships": "tsx src/scripts/seedScholarships.ts",
+    "scrape": "scraper/.venv/bin/python scraper/collect.py --source greenhouse",
+    "refresh:locations": "scraper/.venv/bin/python scraper/reclassify.py",
+    "scrape:once": "scraper/.venv/bin/python scraper/collect.py --source greenhouse",
+    "scrape:setup": "python3 -m venv scraper/.venv && scraper/.venv/bin/pip install -r scraper/requirements.txt",
+    "check:scholarships": "scraper/.venv/bin/python scraper/check_links.py",
+    "assess": "scraper/.venv/bin/python scraper/assess_existing.py",
+    "collect": "scraper/.venv/bin/python scraper/collect.py"
   },
   "dependencies": {
     "cloudinary": "^2.11.0",

@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMyJobs } from '@/context/myJobs'
 import { APPLICATION_STATUSES } from '@/lib/applications'
-import { toInternship } from '@/lib/internship'
+import { closingInfo, toInternship } from '@/lib/internship'
 import { useApi } from '@/lib/useApi'
 import { usePageTitle } from '@/lib/usePageTitle'
 
@@ -35,12 +35,12 @@ function TabBody({ request, empty, children }) {
 
 const browseButton = (
   <Button asChild>
-    <Link to="/jobs">Browse internships</Link>
+    <Link to="/jobs">Browse jobs</Link>
   </Button>
 )
 
 export default function MyJobs() {
-  usePageTitle('My jobs')
+  usePageTitle('Tracker')
   const [params, setParams] = useSearchParams()
   const tab = TABS.includes(params.get('tab')) ? params.get('tab') : 'saved'
   const { isSaved, isHidden, applicationStatus, toggleSaved, unhide, removeApplication } = useMyJobs()
@@ -62,9 +62,9 @@ export default function MyJobs() {
 
   return (
     <div className="mx-auto max-w-4xl px-5 py-10 sm:py-14">
-      <h1 className="text-4xl leading-none font-black tracking-tight font-wide sm:text-5xl">My jobs</h1>
+      <h1 className="text-4xl leading-none font-black tracking-tight font-wide sm:text-5xl">Tracker</h1>
       <p className="mt-3 max-w-2xl text-lg text-muted-foreground">
-        Jobs you saved, the applications you're tracking, and jobs you hid.
+        Keep your jobs and PhD applications together.
       </p>
 
       <Tabs
@@ -72,7 +72,7 @@ export default function MyJobs() {
         onValueChange={(next) => setParams({ tab: next }, { replace: true })}
         className="mt-8"
       >
-        <TabsList aria-label="My jobs">
+        <TabsList aria-label="Tracker">
           <TabsTrigger value="saved">Saved ({savedItems.length})</TabsTrigger>
           <TabsTrigger value="applied">Applied ({appliedItems.length})</TabsTrigger>
           <TabsTrigger value="hidden">Not interested ({hiddenItems.length})</TabsTrigger>
@@ -82,7 +82,7 @@ export default function MyJobs() {
           <TabBody
             request={saved}
             empty={
-              <EmptyState title="No saved jobs yet" action={browseButton}>
+              <EmptyState title="No saved opportunities yet" action={browseButton}>
                 Use the bookmark on any job to save it for later.
               </EmptyState>
             }
@@ -132,6 +132,7 @@ export default function MyJobs() {
           >
             {appliedItems.map((item) => {
               const job = jobFor(item)
+              const closing = closingInfo(item.job?.closingDate, item.job?.stale)
               return (
                 <li
                   key={item.jobId}
@@ -150,7 +151,7 @@ export default function MyJobs() {
                     <p className="font-bold">{item.companyName}</p>
                     <p className="text-sm text-muted-foreground">
                       Applied {shortDate(item.appliedAt)}
-                      {item.job ? '' : '. No longer listed'}
+                      {item.job ? (closing?.closed ? ' · ' + closing.short : '') : '. No longer listed'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">

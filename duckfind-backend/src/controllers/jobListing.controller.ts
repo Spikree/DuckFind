@@ -1,11 +1,22 @@
+import countries from "../lib/uk-eu.json" with { type: "json" };
 import { eq } from "drizzle-orm";
 import type { Request, Response } from "express";
-import { isValidObjectId, type Types } from "mongoose";
+import { isValidObjectId, Types } from "mongoose";
 import { z } from "zod";
 import { db } from "../lib/db.js";
-import { COMPANY_FIELDS, hiddenJobIds, withCompany } from "../lib/jobs.js";
+import { COMPANY_FIELDS, findJobsByIds, hiddenJobIds, withCompany } from "../lib/jobs.js";
 import { levelsFromEducation, scoreJob, type MatchProfile } from "../lib/matching.js";
-import { findSkill } from "../lib/skills.js";
+import {
+  booleanFlag,
+  enumList,
+  escapeRegex,
+  exactly,
+  list,
+  pagination,
+  text,
+} from "../lib/query.js";
+import { keywordFilter, parseKeywords, searchPage } from "../lib/search.js";
+import { findSkill, skillAliases } from "../lib/skills.js";
 import { sendError } from "../lib/utils.js";
 import { CompanyModel } from "../models/company.model.js";
 import { JobModel } from "../models/job.model.js";
@@ -13,43 +24,53 @@ import { userUniversities } from "../models/user.model.js";
 
 export const SENIORITY_LEVELS = ["intern", "graduate", "junior", "mid", "senior", "lead"] as const;
 export const WORKPLACE_TYPES = ["remote", "hybrid", "onsite"] as const;
-// Query value -> how the route is written on the sponsor register
 const SPONSOR_ROUTES = {
   "skilled-worker": "Skilled Worker",
   "global-business-mobility": "Global Business Mobility",
   "scale-up": "Scale-up",
 } as const;
-const SORTS = ["newest", "oldest", "title", "relevance"] as const;
+const SORTS = ["newest", "oldest", "title", "relevance", "shortlist"] as const;
+const UK_EU = Object.values(countries);
+const catalogue = {
+  kind: z.enum(["job", "phd", "all"]).default("job"),
+  field: z.enum(["life", "computing", "both", "any"]).optional(),
+  topic: text("topic", 80),
+  early: booleanFlag("early"),
+  region: z.enum(["uk-eu"]).optional(),
+  sponsorship: z
+    .enum(["offered", "conditional", "unavailable", "conflicting", "unknown"])
+    .optional(),
+};
 
-const booleanFlag = (name: string) =>
-  z.enum(["true", "false"], { error: `${name} must be true or false` }).optional();
+const view = z.enum(["open", "archive"]).default("open");
+const catalogueSchema = z.object({ ...catalogue, view });
 
-const text = (name: string, max = 100) =>
-  z
-    .string({ error: `${name} must be text` })
-    .trim()
-    .min(1, `${name} can't be empty`)
-    .max(max, `${name} must be at most ${max} characters`)
-    .optional();
-
-// "a,b,c" -> ["a", "b", "c"]
-const list = (name: string) =>
-  z
-    .string({ error: `${name} must be a comma-separated list` })
-    .transform((value) =>
-      value
-        .split(",")
-        .map((item) => item.trim().toLowerCase())
-        .filter(Boolean),
-    )
-    .optional();
-
-const enumList = <T extends readonly [string, ...string[]]>(name: string, values: T) =>
-  list(name).pipe(
-    z.array(z.enum(values, { error: `${name} must be one of: ${values.join(", ")}` })).optional(),
-  );
+function catalogueFilter(query: z.input<typeof catalogueSchema>) {
+  return {
+    ...listingWindow(query.view),
+    ...(query.kind !== "all" && { kind: query.kind === "job" ? { $ne: "phd" } : "phd" }),
+    ...(query.field && query.field !== "any" && {
+      fields: query.field === "both" ? { $in: ["life", "computing"] } : query.field,
+    }),
+    ...(query.early === "true" && {
+      $nor: [{ lifePriority: 4 }],
+      $expr: {
+        $or: [
+          { $eq: ["$kind", "phd"] },
+          { $eq: ["$earlyCareer", true] },
+          { $in: ["$seniority", ["intern", "graduate", "junior"]] },
+        ],
+      },
+    }),
+    ...(query.topic && { topics: exactly(query.topic) }),
+    ...(query.region && { countries: { $in: UK_EU } }),
+    ...(query.sponsorship && { sponsorship: query.sponsorship }),
+  };
+}
 
 const listJobsSchema = z.object({
+  ...catalogue,
+  view,
   sponsors: booleanFlag("sponsors"),
   uk: booleanFlag("uk"),
   q: text("q"),
@@ -73,22 +94,25 @@ const listJobsSchema = z.object({
     .max(365, "postedWithin must be at most 365 days")
     .optional(),
   sort: z.enum(SORTS, { error: `sort must be one of: ${SORTS.join(", ")}` }).optional(),
-  page: z.coerce
-    .number({ error: "page must be a number" })
-    .int("page must be a whole number")
-    .min(1, "page must be 1 or more")
-    .default(1),
-  limit: z.coerce
-    .number({ error: "limit must be a number" })
-    .int("limit must be a whole number")
-    .min(1, "limit must be 1 or more")
-    .max(100, "limit must be at most 100")
-    .default(20),
+  ...pagination,
 });
 
-const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// Case-insensitive exact match, so "engineering" finds "Engineering"
-const exactly = (value: string) => new RegExp(`^${escapeRegex(value)}$`, "i");
+// Many employers publish only a calendar date. Include that entire UTC day.
+function listingWindow(selected = "open") {
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  if (selected === "archive") {
+    return {
+      duplicateOf: null,
+      $or: [{ stale: true }, { closingDate: { $lt: today } }],
+    };
+  }
+  return {
+    duplicateOf: null,
+    stale: { $ne: true },
+    $or: [{ closingDate: null }, { closingDate: { $gte: today } }],
+  };
+}
 
 export async function listJobs(req: Request, res: Response) {
   const parsed = listJobsSchema.safeParse(req.query);
@@ -96,17 +120,26 @@ export async function listJobs(req: Request, res: Response) {
     return sendError(res, 400, parsed.error.issues[0]?.message ?? "Invalid query");
   }
 
-  const query = parsed.data;
+  const query = { ...parsed.data, field: parsed.data.field ?? req.user?.searchFocus };
   const { page, limit } = query;
-  const filter: Record<string, unknown> = {};
+  const { terms } = parseKeywords(query.keywords ?? "");
+  if (query.keywords && !terms.length) return sendError(res, 400, "Enter a search term");
+  const filter: Record<string, unknown> = {
+    ...catalogueFilter(query),
+    ...keywordFilter(terms, ["title", "descriptionText"], true),
+  };
 
   if (query.sponsors) filter.sponsorsVisa = query.sponsors === "true";
   if (query.uk) filter.isUk = query.uk === "true";
   if (query.q) filter.title = { $regex: escapeRegex(query.q), $options: "i" };
-  if (query.keywords) filter.$text = { $search: query.keywords };
   if (query.location) filter.location = { $regex: escapeRegex(query.location), $options: "i" };
   if (query.department) filter.departments = exactly(query.department);
-  if (query.country?.length) filter.countries = { $in: query.country.map(exactly) };
+  if (query.country?.length) {
+    const allowed = query.country.filter(
+      (name) => !query.region || UK_EU.some((c) => c.toLowerCase() === name),
+    );
+    filter.countries = { $in: allowed.map(exactly) };
+  }
   if (query.workplace?.length) filter.workplace = { $in: query.workplace };
   if (query.seniority?.length) filter.seniority = { $in: query.seniority };
   if (query.postedWithin) {
@@ -116,7 +149,7 @@ export async function listJobs(req: Request, res: Response) {
   // Logged-in users don't see jobs they marked "Not interested"
   if (req.user?.id) {
     const hiddenIds = await hiddenJobIds(req.user.id);
-    if (hiddenIds.length) filter._id = { $nin: hiddenIds };
+    if (hiddenIds.length) filter._id = { $nin: hiddenIds.map((id) => new Types.ObjectId(id)) };
   }
 
   // Company and sponsor-route filters live on companies; both narrow the allowed companyIds
@@ -140,30 +173,52 @@ export async function listJobs(req: Request, res: Response) {
   if (sortBy === "relevance" && !query.keywords) {
     return sendError(res, 400, "sort=relevance needs keywords");
   }
-  const sort: Record<string, 1 | -1 | { $meta: "textScore" }> = {
-    newest: { firstPublishedAt: -1 as const, _id: 1 as const },
-    oldest: { firstPublishedAt: 1 as const, _id: 1 as const },
-    title: { title: 1 as const, _id: 1 as const },
-    relevance: { score: { $meta: "textScore" as const }, _id: 1 as const },
-  }[sortBy];
-
-  const projection: Record<string, unknown> = {
+  const sorts = {
+    newest: { firstPublishedAt: -1, _id: 1 },
+    oldest: { firstPublishedAt: 1, _id: 1 },
+    title: { title: 1, _id: 1 },
+    relevance: undefined,
+    shortlist: { eligibilityRank: 1, careerRank: 1, deadlineRank: 1, firstPublishedAt: -1, _id: 1 },
+  } as const;
+  const pipeline = searchPage(filter, query, sorts[sortBy], terms, "title", "descriptionText", {
+    descriptionHash: 0,
     descriptionHtml: 0,
     descriptionText: 0,
     lastSeenAt: 0,
-    __v: 0,
-    ...(sortBy === "relevance" && { score: { $meta: "textScore" } }),
-  };
-
-  const [jobs, total] = await Promise.all([
-    JobModel.find(filter, projection)
-      .sort(sort)
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .populate("companyId", COMPANY_FIELDS)
-      .lean(),
-    JobModel.countDocuments(filter),
-  ]);
+  });
+  if (sortBy === "shortlist") {
+    pipeline.splice(1, 0, {
+      $set: {
+        eligibilityRank: {
+          $switch: {
+            branches: [
+              { case: { $ifNull: ["$evidence.restricted", false] }, then: 4 },
+              { case: { $eq: ["$sponsorship", "offered"] }, then: 0 },
+              { case: { $eq: ["$sponsorship", "conditional"] }, then: 1 },
+              { case: { $eq: ["$sponsorship", "unavailable"] }, then: 3 },
+            ],
+            default: 2,
+          },
+        },
+        careerRank:
+          query.field === "life"
+            ? { $ifNull: ["$lifePriority", 2] }
+            : {
+                $switch: {
+                  branches: [
+                    { case: { $eq: ["$kind", "phd"] }, then: 0 },
+                    { case: { $in: ["$seniority", ["graduate", "junior", "intern"]] }, then: 0 },
+                    { case: { $in: ["$seniority", ["lead", "senior"]] }, then: 2 },
+                  ],
+                  default: 1,
+                },
+              },
+        deadlineRank: { $ifNull: ["$closingDate", new Date("9999-12-31")] },
+      },
+    });
+  }
+  const [{ items: jobs, total }] = await JobModel.aggregate(pipeline);
+  await JobModel.populate(jobs, { path: "companyId", select: COMPANY_FIELDS });
 
   res.status(200).json({
     status: 200,
@@ -176,10 +231,8 @@ export async function listJobs(req: Request, res: Response) {
   });
 }
 
-// How many jobs the text search hands over for scoring; matches are ranked within these
-const MATCH_CANDIDATES = 300;
-
 const listMatchesSchema = z.object({
+  ...catalogue,
   from: z.enum(["skills", "cv"], { error: "from must be skills or cv" }).default("skills"),
   sponsors: booleanFlag("sponsors"),
   uk: booleanFlag("uk"),
@@ -194,7 +247,7 @@ export async function listMatches(req: Request, res: Response) {
   if (!parsed.success) {
     return sendError(res, 400, parsed.error.issues[0]?.message ?? "Invalid query");
   }
-  const query = parsed.data;
+  const query = { ...parsed.data, field: parsed.data.field ?? req.user?.searchFocus };
   const { page, limit } = query;
   const user = req.user;
 
@@ -217,40 +270,57 @@ export async function listMatches(req: Request, res: Response) {
     .where(eq(userUniversities.userId, user.id));
   const profile: MatchProfile = { skills, words, levels: levelsFromEducation(education) };
 
-  const filter: Record<string, unknown> = { $text: { $search: source.join(" ") } };
+  // Personalised matches can share any skill. Include spellings recognised by findSkillsIn.
+  const aliases = skills.flatMap(skillAliases);
+  const filter: Record<string, unknown> = {
+    ...catalogueFilter(query),
+    $text: { $search: [...source, ...aliases].join(" ") },
+  };
   if (query.sponsors) filter.sponsorsVisa = query.sponsors === "true";
   if (query.uk) filter.isUk = query.uk === "true";
   if (query.seniority?.length) filter.seniority = { $in: query.seniority };
   const hiddenIds = await hiddenJobIds(user.id);
   if (hiddenIds.length) filter._id = { $nin: hiddenIds };
 
-  const candidates = await JobModel.find(filter, {
-    descriptionHtml: 0,
-    lastSeenAt: 0,
-    __v: 0,
+  // Score the full candidate set, keeping only ids and match summaries between batches.
+  const candidates = JobModel.find(filter, {
+    title: 1,
+    descriptionText: 1,
+    seniority: 1,
     score: { $meta: "textScore" },
   })
     .sort({ score: { $meta: "textScore" }, _id: 1 })
-    .limit(MATCH_CANDIDATES)
-    .lean<(Record<string, unknown> & { title: string; score?: number })[]>();
+    .allowDiskUse(true)
+    .lean<
+      {
+        _id: Types.ObjectId;
+        title: string;
+        descriptionText?: string;
+        seniority?: string;
+        score: number;
+      }[]
+    >()
+    .cursor({ batchSize: 200 });
 
-  const bestTextScore = candidates[0]?.score ?? 0;
-  const ranked = candidates
-    .map((job) => ({ job, match: scoreJob(job, profile, bestTextScore) }))
-    .filter((entry) => entry.match !== null)
-    .sort((a, b) => b.match!.score - a.match!.score);
-
-  const pageOfJobs = ranked.slice((page - 1) * limit, page * limit).map(({ job, match }) => {
-    // The description was only needed for scoring
-    const { descriptionText: _text, score: _score, ...rest } = job;
-    return { ...rest, match };
+  let bestTextScore: number | undefined;
+  const ranked = [];
+  for await (const job of candidates) {
+    bestTextScore ??= job.score;
+    const match = scoreJob(job, profile, bestTextScore);
+    if (match) ranked.push({ id: String(job._id), match });
+  }
+  ranked.sort((a, b) => b.match.score - a.match.score);
+  const selected = ranked.slice((page - 1) * limit, page * limit);
+  const details = await findJobsByIds(selected.map(({ id }) => id));
+  const pageOfJobs = selected.flatMap(({ id, match }) => {
+    const job = details.get(id);
+    return job ? [{ ...job, match }] : [];
   });
-  await JobModel.populate(pageOfJobs, { path: "companyId", select: COMPANY_FIELDS });
 
   res.status(200).json({
     status: 200,
     message: "Matches fetched",
-    jobs: pageOfJobs.map(withCompany),
+    jobs: pageOfJobs,
     page,
     limit,
     total: ranked.length,
@@ -259,19 +329,34 @@ export async function listMatches(req: Request, res: Response) {
 }
 
 // Values the frontend can offer in its filter dropdowns, with how many jobs each has
-export async function getJobFilters(_req: Request, res: Response) {
+export async function getJobFilters(req: Request, res: Response) {
+  const parsed = catalogueSchema.safeParse(req.query);
+  if (!parsed.success) return sendError(res, 400, "Invalid catalogue filters");
   const count = (field: string, top?: number) => [
     { $unwind: `$${field}` },
+    ...(field === "countries" && parsed.data.region
+      ? [{ $match: { countries: { $in: UK_EU } } }]
+      : []),
     { $group: { _id: `$${field}`, count: { $sum: 1 } } },
     { $sort: { count: -1 as const, _id: 1 as const } },
     ...(top ? [{ $limit: top }] : []),
     { $project: { _id: 0, value: "$_id", count: 1 } },
   ];
 
+  const filter: Record<string, unknown> = catalogueFilter({
+    ...parsed.data,
+    field: parsed.data.field ?? req.user?.searchFocus,
+  });
+  if (req.user?.id) {
+    const hidden = await hiddenJobIds(req.user.id);
+    if (hidden.length) filter._id = { $nin: hidden.map((id) => new Types.ObjectId(id)) };
+  }
   const [facets] = await JobModel.aggregate([
+    { $match: filter },
     {
       $facet: {
         countries: count("countries"),
+        topics: count("topics"),
         departments: count("departments", 100),
         workplace: count("workplace"),
         seniority: count("seniority"),
@@ -310,7 +395,7 @@ export async function getJob(req: Request, res: Response) {
   if (!isValidObjectId(id)) return sendError(res, 400, "Invalid job id");
 
   const job = await JobModel.findById(id)
-    .select("-lastSeenAt -__v")
+    .select("-lastSeenAt -descriptionHash -__v")
     .populate("companyId", `${COMPANY_FIELDS} description sponsorRegisterName sponsorRoutes`)
     .lean();
   if (!job) return sendError(res, 404, "Job not found");

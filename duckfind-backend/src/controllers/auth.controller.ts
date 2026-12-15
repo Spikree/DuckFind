@@ -35,6 +35,7 @@ const registerSchema = z.object(
       .toLowerCase()
       .min(1, "Username is required")
       .regex(/^[a-z0-9_]{3,30}$/, "Username must be 3-30 letters, numbers or underscores"),
+    searchFocus: z.enum(["computing", "life", "both"]).default("both"),
     email: emailSchema,
     password: passwordSchema,
   },
@@ -62,14 +63,14 @@ export async function register(req: Request, res: Response) {
     return sendError(res, 400, parsed.error.issues[0]?.message ?? "Invalid request body");
   }
 
-  const { name, username, email, password } = parsed.data;
+  const { name, username, email, password, searchFocus } = parsed.data;
   const passwordHash = await hashPassword(password);
 
   let user;
   try {
     [user] = await db
       .insert(users)
-      .values({ name, username, email, passwordHash })
+      .values({ name, username, email, passwordHash, searchFocus })
       .returning(publicUserColumns);
   } catch (err) {
     const constraint = uniqueViolationConstraint(err);

@@ -49,7 +49,7 @@ export function ApplyLink({ job, className, size = 'sm', children }) {
   function opened() {
     if (!loggedIn || applicationStatus(job.id)) return
     toast('Did you apply for ' + job.title + '?', {
-      description: 'Keep track of it in My jobs.',
+      description: 'Keep track of it in your tracker.',
       duration: 12000,
       action: { label: 'Mark as applied', onClick: () => markApplied(job) },
     })
@@ -70,7 +70,7 @@ export function ApplyLink({ job, className, size = 'sm', children }) {
 }
 
 // Small icon buttons on a job card. relative z-10 lifts them above the card-wide link.
-export function CardActions({ job }) {
+export function CardActions({ job, closed }) {
   const { isSaved, toggleSaved, hide, applicationStatus } = useMyJobs()
   const saved = isSaved(job.id)
 
@@ -101,13 +101,15 @@ export function CardActions({ job }) {
       >
         <EyeOffIcon aria-hidden="true" />
       </Button>
-      {applicationStatus(job.id) ? <StatusSelect job={job} className="w-auto min-w-40" /> : <ApplyLink job={job} />}
+      {applicationStatus(job.id) ? (
+        <StatusSelect job={job} className="w-auto min-w-40" />
+      ) : !closed && <ApplyLink job={job} />}
     </div>
   )
 }
 
 // Labelled buttons for the job's own page
-export function DetailActions({ job }) {
+export function DetailActions({ job, closed }) {
   const { isSaved, toggleSaved, isHidden, hide, unhide, applicationStatus, markApplied, removeApplication } =
     useMyJobs()
   const saved = isSaved(job.id)
@@ -126,7 +128,7 @@ export function DetailActions({ job }) {
             Remove from my applications
           </Button>
         </div>
-      ) : (
+      ) : !closed && (
         <Button variant="outline" onClick={() => markApplied(job)}>
           Mark as applied
         </Button>

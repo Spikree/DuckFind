@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from assessment import assess
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -30,6 +31,8 @@ class Job:
     def to_document(self) -> Dict[str, Any]:
         # companyId, sponsorsVisa and lastSeenAt are added when the job is saved (see db.py)
         return {
+            **assess(self.title, self.description_text),
+            "source": "Greenhouse",
             "greenhouseId": self.greenhouse_id,
             "title": self.title,
             "location": self.location,

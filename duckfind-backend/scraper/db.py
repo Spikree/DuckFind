@@ -27,7 +27,16 @@ def get_database() -> Database:
 def ensure_indexes(db: Database) -> None:
     db.companies.create_index("boardToken", unique=True)
     db.companies.create_index("sponsorsVisa")
-    db.jobs.create_index([("companyId", ASCENDING), ("greenhouseId", ASCENDING)], unique=True)
+    # Allow several non-Greenhouse vacancies per institution. Install both uniqueness
+    # constraints before retiring the older index that treats missing IDs as null.
+    db.jobs.create_index([("companyId", ASCENDING), ("greenhouseId", ASCENDING)],
+                         name="greenhouse_identity", unique=True,
+                         partialFilterExpression={"greenhouseId": {"$exists": True}})
+    db.jobs.create_index([("source", ASCENDING), ("externalId", ASCENDING)], unique=True,
+                         partialFilterExpression={"externalId": {"$exists": True}})
+    if "companyId_1_greenhouseId_1" in db.jobs.index_information():
+        db.jobs.drop_index("companyId_1_greenhouseId_1")
+    db.jobs.create_index([("kind", ASCENDING), ("fields", ASCENDING)])
     db.jobs.create_index("sponsorsVisa")
     db.jobs.create_index("isUk")
     db.jobs.create_index([("firstPublishedAt", DESCENDING)])
@@ -43,17 +52,20 @@ def ensure_indexes(db: Database) -> None:
 
 
 def known_board_tokens(db: Database) -> List[str]:
-    return db.companies.distinct("boardToken")
+    return db.companies.distinct("boardToken", {"inactive": {"$ne": True}, "externalSource": {"$exists": False}})
 
 
 def upsert_company(
     db: Database, company: Company, now: datetime, include_sponsor: bool
 ) -> Tuple[ObjectId, bool]:
     """Insert or update by boardToken. Returns the company's _id and its stored sponsorsVisa flag."""
+    fields = company.to_document(include_sponsor)
+    # Publish the count and successful refresh time only after the listings are saved.
+    fields.pop("jobCount")
     saved = db.companies.find_one_and_update(
         {"boardToken": company.board_token},
         {
-            "$set": {**company.to_document(include_sponsor), "lastScrapedAt": now, "updatedAt": now},
+            "$set": {**fields, "inactive": False},
             "$setOnInsert": {"createdAt": now, **({} if include_sponsor else {"sponsorsVisa": False})},
         },
         upsert=True,
@@ -66,7 +78,7 @@ def upsert_company(
 def replace_company_jobs(
     db: Database, company_id: ObjectId, jobs: List[Job], sponsors_visa: bool, now: datetime
 ) -> Tuple[int, int]:
-    """Upsert this run's jobs, then delete the company's jobs no longer on its board."""
+    """Upsert this run's jobs, then retire listings missing twice in a row."""
     operations = [
         UpdateOne(
             {"companyId": company_id, "greenhouseId": job.greenhouse_id},
@@ -76,6 +88,8 @@ def replace_company_jobs(
                     "companyId": company_id,
                     "sponsorsVisa": sponsors_visa,
                     "lastSeenAt": now,
+                    "misses": 0,
+                    "stale": False,
                 },
                 "$setOnInsert": {"createdAt": now},
             },
@@ -85,17 +99,30 @@ def replace_company_jobs(
     ]
     if operations:
         db.jobs.bulk_write(operations, ordered=False)
-    removed = db.jobs.delete_many({"companyId": company_id, "lastSeenAt": {"$lt": now}})
-    return len(operations), removed.deleted_count
+    # A listing missing from just one complete snapshot may be a temporary omission.
+    missing = {"companyId": company_id, "lastSeenAt": {"$lt": now}}
+    db.jobs.update_many(missing, {"$inc": {"misses": 1}})
+    removed = db.jobs.update_many({**missing, "misses": {"$gte": 2}, "stale": {"$ne": True}},
+                                  {"$set": {"stale": True}})
+    db.companies.update_one(
+        {"_id": company_id},
+        {"$set": {"jobCount": len(jobs), "lastScrapedAt": now, "updatedAt": now}},
+    )
+    return len(operations), removed.modified_count
 
 
 def remove_company_jobs(db: Database, board_token: str, now: datetime) -> int:
-    """A known board that no longer exists: its listings are gone too."""
-    company = db.companies.find_one_and_update(
-        {"boardToken": board_token},
-        {"$set": {"jobCount": 0, "lastScrapedAt": now, "updatedAt": now}},
-        projection={"_id": True},
-    )
+    """Archive the closed board while preserving tracker IDs and old descriptions."""
+    company = db.companies.find_one({"boardToken": board_token}, {"_id": True})
     if not company:
         return 0
-    return db.jobs.delete_many({"companyId": company["_id"]}).deleted_count
+    removed = db.jobs.update_many(
+        {"companyId": company["_id"], "lastSeenAt": {"$lt": now}, "stale": {"$ne": True}},
+        {"$set": {"stale": True}},
+    )
+    db.companies.update_one(
+        {"_id": company["_id"], "lastScrapedAt": {"$not": {"$gte": now}}},
+        {"$set": {"inactive": True, "jobCount": 0, "lastScrapedAt": now, "updatedAt": now},
+         "$unset": {"boardUrl": ""}},
+    )
+    return removed.modified_count

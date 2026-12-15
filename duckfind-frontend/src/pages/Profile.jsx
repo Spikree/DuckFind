@@ -19,6 +19,7 @@ import { useAuth } from '@/context/auth'
 import { api } from '@/lib/api'
 import { fieldForMessage, focusField } from '@/lib/forms'
 import { useApi } from '@/lib/useApi'
+import SearchFocus from '@/components/SearchFocus'
 import { usePageTitle } from '@/lib/usePageTitle'
 
 function SkillsSection() {
@@ -70,7 +71,7 @@ function SkillsSection() {
     <Section
       id="skills-heading"
       title="Skills"
-      intro="My matches finds jobs that ask for these skills. Add the ones you're comfortable with."
+      intro="Your shortlist finds opportunities that ask for these skills. Add the ones you're comfortable with."
     >
       {skills.length > 0 ? (
         <ul aria-label="Your skills" className="flex flex-wrap gap-2">
@@ -287,6 +288,7 @@ export default function Profile() {
       </p>
 
       <div className="mt-10 grid gap-8">
+        <SearchFocus />
         <SkillsSection />
         <ResumeSection />
         <EducationSection />

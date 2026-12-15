@@ -10,6 +10,19 @@ import { emailSchema, passwordSchema } from "./auth.controller.js";
 
 const { passwordHash: _passwordHash, ...publicUserColumns } = getTableColumns(users);
 
+export async function updateSearchFocus(req: Request, res: Response) {
+  const result = z
+    .strictObject({ searchFocus: z.enum(["both", "computing", "life"]) })
+    .safeParse(req.body);
+  if (!result.success) return sendError(res, 400, "Choose a valid search focus");
+  const [updated] = await db
+    .update(users)
+    .set(result.data)
+    .where(eq(users.id, req.user.id))
+    .returning({ searchFocus: users.searchFocus });
+  res.json(updated);
+}
+
 const currentPasswordSchema = z
   .string({ error: "Current password is required" })
   .min(1, "Current password is required")

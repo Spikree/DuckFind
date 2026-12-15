@@ -67,9 +67,9 @@ export function scoreJob(
   const mine = new Set(profile.skills);
   const matched = jobSkills.filter((skill) => mine.has(skill));
   const missing = jobSkills.filter((skill) => !mine.has(skill));
-  const titleHit = [...profile.skills, ...profile.words].some((word) =>
-    containsWord(job.title, word),
-  );
+  const titleHit =
+    findSkillsIn(job.title).some((skill) => mine.has(skill)) ||
+    profile.words.some((word) => containsWord(job.title, word));
 
   if (!matched.length && !titleHit && profile.skills.length) return null;
 

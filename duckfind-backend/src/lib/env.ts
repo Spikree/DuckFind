@@ -11,9 +11,7 @@ const envSchema = z.object({
     .default("http://localhost:5173")
     .transform((value) => value.split(",").map((origin) => origin.trim())),
 
-  GREENHOUSE_BOARD_TOKEN: z.string().min(1),
-  GREENHOUSE_API_BASE_URL: z.url().default("https://boards-api.greenhouse.io/v1"),
-
+  COLLECTION_ENABLED: z.stringbool().default(true),
   // Scraped companies and jobs (written by scraper/)
   MONGODB_URI: z.string().min(1).default("mongodb://localhost:27017"),
   MONGODB_DB: z.string().min(1).default("duckfind"),
